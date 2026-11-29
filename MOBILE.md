@@ -152,9 +152,12 @@ cargo check --target aarch64-linux-android -p vrcx-0
 
 ```powershell
 cd D:\vrcx0\mobile
-git fetch D:\vrcx0\src sync-main
-git merge FETCH_HEAD        # 或 git rebase
+git fetch local-src
+git merge local-src/sync-main        # 或 git rebase
 ```
+
+
+远端名已整理：`local-src` 指向本机的 `D:\vrcx0\src`（桌面主线），`github-core` 指向 `1zyao/vrcx-mobile-core`。旧的 `origin`（同样是本地路径）已改名为 `local-src`，重复的 `mainline` 已删除——这样不会和 GitHub 上的 `origin` 混淆。同步是同盘跨仓库合并，不经过 GitHub；推送仍然只到 `github-core`。
 
 因为两边历史同源（`mobile` 从 `9e9fe29ac` 分出），所以直接 merge 即可，不需要打补丁。
 建议桌面主线每稳定一批就同步一次，不要让分叉拉太大。
