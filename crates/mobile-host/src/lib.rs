@@ -2719,8 +2719,9 @@ impl vrcx_0_application_core::RuntimeEventSink for TeeSink {
 /// (`arg(&args, "kind")` in cloud/crates/server/src/commands/local_data_queries.rs).
 ///
 /// The favourites live in the local database that a recording node keeps; the phone
-/// only reads them. `FavoriteBaselineStore` is implemented by the persistence store,
-/// so no new data path is invented here.
+/// only reads them. `RealtimeStore` is implemented by the persistence store, so no new
+/// data path is invented here. (Upstream folded the old `FavoriteBaselineStore` trait
+/// into `RealtimeStore` when the sync work landed.)
 #[derive(serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 struct FavoriteListArgs {
@@ -2735,7 +2736,7 @@ async fn app__favorite_list(
     // Not the shared `blocking` helper: it insists on application_core::Error, while the
     // store returns persistence::Error. Converting here keeps both error types untouched.
     let rows = tokio::task::spawn_blocking(move || {
-        use vrcx_0_application_realtime::FavoriteBaselineStore;
+        use vrcx_0_application_realtime::RealtimeStore;
         let store = vrcx_0_outbound_adapters::PersistenceRealtimeStore::new(db);
         store.favorite_list(None, args.kind)
     })

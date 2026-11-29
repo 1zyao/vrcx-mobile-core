@@ -50,7 +50,7 @@ impl VrchatRemoteFacade {
         }
     }
 
-    async fn execute(
+    pub async fn execute(
         &self,
         command: &str,
         detail: impl Into<String>,
