@@ -57,6 +57,14 @@ pub fn insert_backfilled_feed(
             "Feed backfill requires a current user id.".into(),
         ));
     }
+    // Replayed offline-logger frames are an *observation* of the live feed, so
+    // they have to obey the same election as live writes. Without this gate a
+    // device that had already yielded still replayed its own frames, and every
+    // event the collector recorded came back a second later as a second row:
+    // `created_at` is part of the row identity, so nothing could merge them.
+    if !vrcx_0_contracts::is_live_feed_collector() {
+        return Ok(0);
+    }
     let user_prefix =
         crate::profile_bio::ensure_profile_bio_table(db, &OwnerId::new(owner_user_id))?;
     ensure_realtime_tables(db, &user_prefix)?;
@@ -85,47 +93,127 @@ pub fn insert_backfilled_feed(
     Ok(inserted)
 }
 
+/// Business columns that identify one feed event.
+///
+/// `created_at` (local detection time) and `time` (derived locally) are
+/// deliberately excluded: every client stamps its own, so two clients observing
+/// the same event differ in exactly those columns. Everything else participates,
+/// including `previous_*` - without them "the same change written twice" and
+/// "two genuinely different changes with the same outcome" look identical.
+/// (Same trade-off as VRCX-Luo's cross-client precheck.)
+fn feed_identity_columns(
+    entry: &FeedLiveEntry,
+) -> Option<(&'static str, Vec<(&'static str, String)>)> {
+    // Only the *change* participates, never client-local derivations:
+    // `previous_*`, `world_name` and `group_name` are resolved per client from
+    // its own last-seen state, so two observers of one event legitimately
+    // disagree on them. Including them would stop the guard from recognising a
+    // replayed frame that this device already recorded.
+    Some(match entry {
+        FeedLiveEntry::Gps {
+            user_id, location, ..
+        } => (
+            "feed_gps",
+            vec![("user_id", user_id.clone()), ("location", location.clone())],
+        ),
+        FeedLiveEntry::Online { user_id, .. } | FeedLiveEntry::Offline { user_id, .. } => (
+            "feed_online_offline",
+            vec![
+                ("user_id", user_id.clone()),
+                ("type", entry.entry_type().to_string()),
+            ],
+        ),
+        FeedLiveEntry::Status {
+            user_id,
+            status,
+            status_description,
+            ..
+        } => (
+            "feed_status",
+            vec![
+                ("user_id", user_id.clone()),
+                ("status", status.clone()),
+                ("status_description", status_description.clone()),
+            ],
+        ),
+        FeedLiveEntry::Bio { user_id, bio, .. } => (
+            "feed_bio",
+            vec![("user_id", user_id.clone()), ("bio", bio.clone())],
+        ),
+        FeedLiveEntry::Avatar {
+            user_id,
+            current_avatar_image_url,
+            ..
+        } => (
+            "feed_avatar",
+            vec![
+                ("user_id", user_id.clone()),
+                ("current_avatar_image_url", current_avatar_image_url.clone()),
+            ],
+        ),
+        _ => return None,
+    })
+}
+
+/// Whether a row with this event's full content already exists within `window_secs`.
+///
+/// Used by the live write path: during a collector handover both devices can
+/// observe the same event for a few seconds, and the losing one would otherwise
+/// append an unmergeable duplicate. VRCX-Luo guards this with `SELECT ... FOR
+/// UPDATE` inside a transaction because its clients share one database; ours
+/// writes inside a single SQLite transaction, which serializes writers the same
+/// way.
+pub(crate) fn feed_recent_duplicate_exists(
+    tx: &mut DatabaseWriteTransaction<'_>,
+    user_prefix: &str,
+    entry: &FeedLiveEntry,
+    window_secs: i64,
+) -> Result<bool, Error> {
+    let Some((table, columns)) = feed_identity_columns(entry) else {
+        return Ok(false);
+    };
+    let mut params = ParamsBuilder::new();
+    let mut clauses = Vec::with_capacity(columns.len() + 1);
+    for (name, value) in &columns {
+        clauses.push(format!("{name} = @{name}"));
+        params = params.set(name, value.clone());
+    }
+    params = params
+        .set("created_at", entry.created_at().to_string())
+        .set("window", window_secs);
+    let rows = tx.execute(
+        &format!(
+            "SELECT id FROM {user_prefix}_{table} WHERE {} AND ABS(julianday(created_at) - julianday(@created_at)) * 86400 <= @window LIMIT 1",
+            clauses.join(" AND ")
+        ),
+        &params.build(),
+    )?;
+    Ok(!rows.is_empty())
+}
+
 fn backfilled_entry_table_if_new(
     tx: &mut DatabaseWriteTransaction<'_>,
     user_prefix: &str,
     entry: &FeedLiveEntry,
     written: &BackfillWrites,
 ) -> Result<Option<&'static str>, Error> {
-    let (table, same_change, params) = match entry {
-        FeedLiveEntry::Gps { location, .. } => (
-            "feed_gps",
-            "location = @location",
-            ParamsBuilder::new().set("location", location.clone()),
-        ),
-        FeedLiveEntry::Online { .. } | FeedLiveEntry::Offline { .. } => (
-            "feed_online_offline",
-            "type = @type",
-            ParamsBuilder::new().set("type", entry.entry_type()),
-        ),
-        FeedLiveEntry::Status {
-            status,
-            status_description,
-            ..
-        } => (
-            "feed_status",
-            "status = @status AND status_description = @status_description",
-            ParamsBuilder::new()
-                .set("status", status.clone())
-                .set("status_description", status_description.clone()),
-        ),
-        FeedLiveEntry::Avatar {
-            current_avatar_image_url,
-            ..
-        } => (
-            "feed_avatar",
-            "current_avatar_image_url = @current_avatar_image_url",
-            ParamsBuilder::new().set("current_avatar_image_url", current_avatar_image_url.clone()),
-        ),
-        _ => return Ok(None),
+    let Some((table, columns)) = feed_identity_columns(entry) else {
+        return Ok(None);
     };
+    // `backfill_nearby_ids_sql` already pins `user_id = @user_id`, so the
+    // remaining identity columns form the `same_change` part.
+    let same_change = columns
+        .iter()
+        .filter(|(name, _)| *name != "user_id")
+        .map(|(name, _)| format!("{name} = @{name}"))
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    let mut params = ParamsBuilder::new();
+    for (name, value) in &columns {
+        params = params.set(name, value.clone());
+    }
     let mut params = params
-        .set("user_id", entry.user_id())
-        .set("created_at", entry.created_at())
+        .set("created_at", entry.created_at().to_string())
         .set("window", BACKFILL_DUPLICATE_WINDOW_SECS);
     let created_ms = parse_activity_time_ms(entry.created_at());
     if let Some(created_ms) = created_ms {
@@ -135,7 +223,7 @@ fn backfilled_entry_table_if_new(
             .set("created_to", activity_iso_from_ms(created_ms + margin_ms));
     }
     let nearby = tx.execute(
-        &backfill_nearby_ids_sql(user_prefix, table, same_change, created_ms.is_some()),
+        &backfill_nearby_ids_sql(user_prefix, table, &same_change, created_ms.is_some()),
         &params.build(),
     )?;
     let recorded_elsewhere = nearby

@@ -77,6 +77,17 @@ impl RemoteSyncHost {
     }
 
     /// Sanitized fields for the settings UI (no password value).
+    /// Persist this device's collector priority (machine-local, never synced).
+    pub fn set_collector_priority(&self, value: i64) -> Result<()> {
+        let clamped = value.clamp(0, 100);
+        vrcx_0_persistence::sync::sync_meta_set(
+            &self.db,
+            crate::state::remote_sync::collector_election::META_PRIORITY_SETTING,
+            &clamped.to_string(),
+        )
+        .map_err(|error| crate::error::Error::custom(error.to_string()))
+    }
+
     pub fn connection_fields(&self) -> vrcx_0_contracts::SyncConnectionFields {
         let settings = self.settings();
         let read_i64 = |key: &str, default: i64| {
@@ -94,10 +105,8 @@ impl RemoteSyncHost {
             tls_verify: settings.tls_verify,
             allow_plaintext: settings.allow_plaintext,
             has_password: !settings.password.is_empty(),
-            collector_priority: read_i64(
-                crate::state::remote_sync::collector_election::CONFIG_COLLECTOR_PRIORITY,
-                0,
-            ),
+            collector_priority: crate::state::remote_sync::collector_election::read_priority(self)
+                as i64,
             interval_seconds: read_i64(
                 vrcx_0_application_sync::CONFIG_INTERVAL_SEC,
                 vrcx_0_application_sync::DEFAULT_INTERVAL_SEC as i64,
@@ -125,6 +134,7 @@ impl RemoteSyncHost {
             })
             .map_err(|error| Error::custom(error.to_string()))?,
         );
+        let store_for_listener = Arc::clone(&store);
         let engine = RemoteSyncEngine::new(
             Arc::clone(&self.db),
             store,
@@ -138,6 +148,14 @@ impl RemoteSyncHost {
             .mark_bootstrap_pending()
             .map_err(|error| Error::custom(format!("Failed to arm sync bootstrap: {error}")))?;
         engine.start_loop(self.tasks.clone());
+        // Peers notify this device when they commit ops, so the periodic loop is
+        // only the fallback: cross-device visibility drops from one period to the
+        // round trip.
+        store_for_listener.spawn_wakeup_listener(
+            self.tasks.clone(),
+            engine.device_id(),
+            engine.waker(),
+        );
         if let Ok(mut guard) = self.engine.write() {
             *guard = Some(Arc::clone(&engine));
         }
@@ -175,6 +193,22 @@ impl RemoteSyncHost {
     }
 
     /// Stop the engine and uninstall local capture.
+    /// Hand collection over on graceful shutdown.
+    ///
+    /// Bounded so a slow or unreachable database cannot delay the exit: the
+    /// timeout losing that race only costs the activity window it saves in the
+    /// common case.
+    pub async fn resign_collection(&self) {
+        let Some(engine) = self.current() else {
+            return;
+        };
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            engine.resign_collection(),
+        )
+        .await;
+    }
+
     /// Forget one device's presence row (offline machines that are gone).
     pub async fn forget_device(&self, device_id: &str) -> Result<bool> {
         let Some(engine) = self.current() else {
@@ -241,6 +275,13 @@ impl RemoteSyncHost {
             last_pulled_ops: 0,
             last_cycle_at: None,
             last_cycle_tables: Vec::new(),
+            server_clock_offset_ms: vrcx_0_persistence::sync::sync_meta_get(
+                &self.db,
+                "sync.serverClockOffsetMs",
+            )
+            .ok()
+            .flatten()
+            .and_then(|value| value.parse::<i64>().ok()),
             next_cycle_in_secs: None,
             cycle_history: Vec::new(),
             collector_health: vrcx_0_contracts::collector_health::snapshot().score as i64,
@@ -256,6 +297,9 @@ impl RemoteSyncHost {
 
     /// One-off connection probe for the settings dialog. An empty password
     /// falls back to the stored one so the UI never needs to resend secrets.
+    // The form has one field per argument; a struct would be built at the same
+    // call site with the same field count.
+    #[allow(clippy::too_many_arguments)]
     pub async fn test_connection(
         &self,
         host: &str,

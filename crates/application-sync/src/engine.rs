@@ -53,7 +53,12 @@ pub const CONFIG_COLLECTOR_ROLE: &str = "remoteSync.collector";
 /// Collector priority: higher wins the election; ties fall back to device id.
 pub const CONFIG_COLLECTOR_PRIORITY: &str = "remoteSync.collectorPriority";
 
-pub const DEFAULT_INTERVAL_SEC: u64 = 60;
+/// Default sync period. Cross-device visibility is bounded by this: a row
+/// written on one device reaches the others after at most one period (plus the
+/// round trip), so the old 60s left peers minutes behind. Peers also wake each
+/// other through PostgreSQL NOTIFY, which makes this a heartbeat rather than the
+/// only source of updates.
+pub const DEFAULT_INTERVAL_SEC: u64 = 5;
 pub const DEFAULT_RETAIN_DAYS: i64 = 30;
 
 const PUSH_BATCH: i64 = 200;
@@ -65,6 +70,9 @@ const BOOTSTRAP_MATERIALIZED_PAGE: i64 = 1000;
 const GC_INTERVAL_HOURS: i64 = 24;
 /// Persistent timestamp of the most recent completed cycle (auto or manual).
 const META_LAST_CYCLE_AT: &str = "sync.lastCycleAt";
+/// Server clock minus this device's clock. Read by the status snapshot so a
+/// skewed clock is visible in the UI instead of only in broken ordering.
+const META_CLOCK_OFFSET_MS: &str = "sync.serverClockOffsetMs";
 /// Ring of the most recent completed cycles, JSON-encoded SyncCycleRecords.
 const META_CYCLE_HISTORY: &str = "sync.cycleHistory";
 const CYCLE_HISTORY_LEN: usize = 30;
@@ -212,6 +220,36 @@ impl RemoteSyncEngine {
             .clone()
     }
 
+    /// This device's id, as recorded in every op it pushes.
+    pub fn device_id(&self) -> String {
+        self.handle.device_id().to_string()
+    }
+
+    /// Wakes the interval loop immediately (manual "sync now", peer notify).
+    pub fn waker(&self) -> Arc<Notify> {
+        Arc::clone(&self.waker)
+    }
+
+    /// Resolves as soon as this device has ops waiting to be pushed.
+    ///
+    /// Polls the local outbox once per second (a local SQLite count, no network)
+    /// so a freshly written row does not wait for the full sync period before
+    /// leaving this device.
+    async fn wait_for_pending_outbox(&self, stop_token: &vrcx_0_application_core::TaskStopToken) {
+        loop {
+            if stop_token.is_stop_requested() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            if vrcx_0_persistence::sync::outbox_pending_count(&self.db)
+                .map(|pending| pending > 0)
+                .unwrap_or(false)
+            {
+                return;
+            }
+        }
+    }
+
     pub fn configured_interval(&self) -> u64 {
         vrcx_0_persistence::config::get_string(&self.db, CONFIG_INTERVAL_SEC, "")
             .ok()
@@ -264,6 +302,12 @@ impl RemoteSyncEngine {
                         }
                     }
                     _ = engine.waker.notified() => {}
+                    // Peer NOTIFY only shortens the *reader's* wait. A row this
+                    // device wrote sits in the outbox until its own timer fires,
+                    // so a 5s period meant up to 5s before the push. Watch the
+                    // local outbox instead: one indexed count per second costs
+                    // nothing, and a non-empty outbox starts the cycle at once.
+                    _ = engine.wait_for_pending_outbox(&stop_token) => {}
                 }
                 if let Err(error) = engine.run_one_cycle().await {
                     tracing::warn!(error = %error, "remote sync cycle failed");
@@ -385,6 +429,11 @@ impl RemoteSyncEngine {
 
     async fn cycle_inner(self: &Arc<Self>) -> EngineResult<CycleCounts> {
         self.reconcile_remote_epoch().await?;
+        // One extra scalar in the same connection the cycle already holds; it
+        // costs no additional round trip and makes clock skew observable.
+        if let Ok(Some(offset)) = self.store.server_clock_offset_ms().await {
+            let _ = sync_meta_set(&self.db, META_CLOCK_OFFSET_MS, &offset.to_string());
+        }
 
         let health = vrcx_0_contracts::collector_health::snapshot();
         // Register presence so other devices can list us, and advertise the
@@ -631,7 +680,7 @@ impl RemoteSyncEngine {
         let tables_before = state.table_index;
         self.set_progress(|progress| {
             progress.running = true;
-            progress.rows_total = state.rows_total.max(progress.rows_total as i64);
+            progress.rows_total = state.rows_total.max(progress.rows_total);
             progress.tables_total = state.tables.len() as u32;
             progress.tables_done = state.table_index as u32;
             progress.phase = state.phase.clone();
@@ -725,6 +774,15 @@ impl RemoteSyncEngine {
                 }
                 let mut ops = Vec::with_capacity(chunk.rows.len());
                 for (index, row) in chunk.rows.iter().enumerate() {
+                    // Bootstrap reads the table directly, so the capture
+                    // trigger's exclusion list does not apply here: a fresh
+                    // device would otherwise publish its own credentials and
+                    // per-device settings on first sync.
+                    if plan.table == "configs"
+                        && !vrcx_0_persistence::sync::config_row_is_syncable(&chunk.columns, row)
+                    {
+                        continue;
+                    }
                     let hlc = bootstrap_row_hlc(&chunk.columns, row, &self.handle);
                     let row_ops = bootstrap_set_ops(
                         &self.db,
@@ -860,6 +918,20 @@ impl RemoteSyncEngine {
             .map_err(SyncEngineError::from)
     }
 
+    /// Hand collection over before this process disappears.
+    ///
+    /// Peers only treat a device as gone once its heartbeat is older than the
+    /// activity window (45 s+), so a clean exit would otherwise leave the feed
+    /// unrecorded for that long. Marking ourselves stale elects a replacement on
+    /// the peers' next poll instead. Best effort: shutdown never blocks on this.
+    pub async fn resign_collection(self: &Arc<Self>) -> bool {
+        vrcx_0_contracts::set_live_feed_collector(false);
+        self.store
+            .devices_mark_stale(self.handle.device_id())
+            .await
+            .unwrap_or(false)
+    }
+
     pub async fn status(self: &Arc<Self>) -> SyncStatusSnapshot {
         let (phase, last_error) = self.phase_snapshot();
 
@@ -875,6 +947,10 @@ impl RemoteSyncEngine {
                 .is_empty();
         let last_push_at = sync_meta_get(&self.db, META_LAST_PUSH_AT).ok().flatten();
         let last_pull_at = sync_meta_get(&self.db, META_LAST_PULL_AT).ok().flatten();
+        let server_clock_offset_ms = sync_meta_get(&self.db, META_CLOCK_OFFSET_MS)
+            .ok()
+            .flatten()
+            .and_then(|value| value.parse::<i64>().ok());
         let remote_schema_version = sync_meta_get(&self.db, "sync.remoteSchemaVersion")
             .ok()
             .flatten()
@@ -922,6 +998,7 @@ impl RemoteSyncEngine {
             last_pulled_ops: stats.pulled,
             last_cycle_at,
             last_cycle_tables,
+            server_clock_offset_ms,
             next_cycle_in_secs,
             cycle_history: cycle_history_get(&self.db).unwrap_or_default(),
             phase,

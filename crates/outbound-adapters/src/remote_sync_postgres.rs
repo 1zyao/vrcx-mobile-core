@@ -26,6 +26,9 @@ use vrcx_0_contracts::{
     SyncRowSemantic,
 };
 
+/// Channel peers LISTEN on to learn that new ops were committed.
+pub const WAKEUP_CHANNEL: &str = "vrcx_sync_ops";
+
 const META_PROTOCOL_VERSION: &str = "sync.protocolVersion";
 const META_PROVISIONED_AT: &str = "sync.provisionedAt";
 
@@ -86,9 +89,24 @@ impl PostgresSyncStore {
 
     async fn connect(&self) -> SyncStoreResult<Client> {
         let tls = make_tls_connector(self.tls_verify)?;
-        let (client, connection) = self.config.connect(tls).await.map_err(|error| {
-            SyncStoreError::Other(format!("PostgreSQL connect failed: {error}"))
-        })?;
+        let (client, connection) = match tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            self.config.connect(tls),
+        )
+        .await
+        {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(error)) => {
+                return Err(SyncStoreError::Other(format!(
+                    "PostgreSQL connect failed: {error}"
+                )))
+            }
+            Err(_) => {
+                return Err(SyncStoreError::Other(
+                    "PostgreSQL listen connect timed out".into(),
+                ))
+            }
+        };
         tokio::spawn(async move {
             if let Err(error) = connection.await {
                 tracing::debug!(error = %error, "postgres sync connection closed");
@@ -711,6 +729,28 @@ impl RemoteSyncStore for PostgresSyncStore {
         .await
     }
 
+    async fn server_clock_offset_ms(&self) -> SyncStoreResult<Option<i64>> {
+        let sent = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let rows = self
+            .with_client(|client| async move {
+                let row = client
+                    .query_one("SELECT (extract(epoch from now()) * 1000)::bigint", &[])
+                    .await
+                    .map_err(pg_error)?;
+                Ok((row.get::<_, i64>(0), client))
+            })
+            .await?;
+        let received = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        // Midpoint of the round trip, like the offline recorder's calibration.
+        Ok(Some(rows - (sent + received) / 2))
+    }
+
     async fn push_ops(&self, ops: &[SyncOpRecord]) -> SyncStoreResult<()> {
         if ops.is_empty() {
             return Ok(());
@@ -902,10 +942,28 @@ impl RemoteSyncStore for PostgresSyncStore {
     async fn devices_delete(&self, device_id: &str) -> SyncStoreResult<bool> {
         self.with_client(|client| async move {
             let removed = client
-                .execute("DELETE FROM _sync_devices WHERE device_id = $1", &[&device_id])
+                .execute(
+                    "DELETE FROM _sync_devices WHERE device_id = $1",
+                    &[&device_id],
+                )
                 .await
                 .map_err(pg_error)?;
             Ok((removed > 0, client))
+        })
+        .await
+    }
+
+    async fn devices_mark_stale(&self, device_id: &str) -> SyncStoreResult<bool> {
+        self.with_client(|client| async move {
+            let updated = client
+                .execute(
+                    "UPDATE _sync_devices SET last_seen_at = now() - interval '1 hour'
+                     WHERE device_id = $1",
+                    &[&device_id],
+                )
+                .await
+                .map_err(pg_error)?;
+            Ok((updated > 0, client))
         })
         .await
     }
@@ -1105,7 +1163,7 @@ fn pg_row_value(
         tokio_postgres::types::Type::BOOL => row
             .try_get::<_, Option<bool>>(index)
             .map_err(pg_error)?
-            .map(|v| Value::from(v)),
+            .map(Value::from),
         _ => row
             .try_get::<_, Option<String>>(index)
             .map_err(pg_error)?
@@ -1135,6 +1193,89 @@ fn parse_kind(code: &str) -> SyncOpKind {
 }
 
 impl PostgresSyncStore {
+    /// Wake this device whenever another device commits ops.
+    ///
+    /// The periodic loop stays as a fallback (a dropped LISTEN connection or a
+    /// notification lost during a network blip must not stall sync); this only
+    /// removes the up-to-one-period wait in the common case.
+    pub fn spawn_wakeup_listener(
+        self: &std::sync::Arc<Self>,
+        tasks: vrcx_0_application_core::TaskSupervisor,
+        own_device: String,
+        wake: std::sync::Arc<tokio::sync::Notify>,
+    ) {
+        let store = std::sync::Arc::clone(self);
+        tasks.spawn_cancellable(move |stop| async move {
+            while !stop.is_stop_requested() {
+                match store.listen_once(&own_device, &wake, &stop).await {
+                    Ok(()) => {}
+                    Err(error) => {
+                        tracing::debug!(error = %error, "sync wakeup listener dropped; reconnecting");
+                    }
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            }
+        });
+    }
+
+    async fn listen_once(
+        &self,
+        own_device: &str,
+        wake: &tokio::sync::Notify,
+        stop: &vrcx_0_application_core::TaskStopToken,
+    ) -> SyncStoreResult<()> {
+        // A dedicated connection, driven by its own task: `Client` in this
+        // tokio-postgres version exposes no `notifications()`, and a connection
+        // nobody polls never delivers anything - the first version awaited
+        // `batch_execute` forever because of exactly that.
+        let tls = make_tls_connector(self.tls_verify)?;
+        let (client, connection) = self.config.connect(tls).await.map_err(|error| {
+            SyncStoreError::Other(format!("PostgreSQL connect failed: {error}"))
+        })?;
+        let (sender, mut receiver) = tokio::sync::mpsc::channel::<(String, String)>(64);
+        tokio::spawn(async move {
+            let mut connection = connection;
+            loop {
+                match futures_util::future::poll_fn(|cx| connection.poll_message(cx)).await {
+                    Some(Ok(tokio_postgres::AsyncMessage::Notification(notification))) => {
+                        let channel = notification.channel().to_string();
+                        let payload = notification.payload().to_string();
+                        if sender.send((channel, payload)).await.is_err() {
+                            return;
+                        }
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(error)) => {
+                        tracing::debug!(error = %error, "postgres notification stream failed");
+                        return;
+                    }
+                    None => return,
+                }
+            }
+        });
+        client
+            .batch_execute(&format!("LISTEN {WAKEUP_CHANNEL}"))
+            .await
+            .map_err(pg_error)?;
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep(std::time::Duration::from_secs(15)) => {
+                    if stop.is_stop_requested() {
+                        return Ok(());
+                    }
+                }
+                received = receiver.recv() => match received {
+                    Some((channel, payload)) => {
+                        if channel == WAKEUP_CHANNEL && payload != own_device {
+                            wake.notify_one();
+                        }
+                    }
+                    None => return Ok(()),
+                },
+            }
+        }
+    }
+
     async fn push_ops_once(&self, ops: &[SyncOpRecord]) -> SyncStoreResult<()> {
         // One deterministic order the op-log insert and the
         // materialization: concurrent multi-row inserts into the op log's
@@ -1171,6 +1312,7 @@ impl PostgresSyncStore {
             }
         }
         self.with_client(move |mut client| async move {
+            let notify_device = ops.first().map(|op| op.device.clone()).unwrap_or_default();
             let transaction = client.transaction().await.map_err(pg_error)?;
             // Serialize pushes across clients: one writer at a time removes
             // every interleaving that can form a lock cycle. The lock is
@@ -1259,6 +1401,19 @@ impl PostgresSyncStore {
                 materialize_op(&transaction, op, schema).await?;
             }
             flush_set_batch(&transaction, &schemas, &mut set_batch).await?;
+
+            // Tell peers there is something to pull. Notifications are only
+            // delivered on commit, so this rides the same transaction: a peer
+            // can never wake up for ops that rolled back.
+            if !notify_device.is_empty() {
+                transaction
+                    .execute(
+                        "SELECT pg_notify($1, $2)",
+                        &[&WAKEUP_CHANNEL, &notify_device],
+                    )
+                    .await
+                    .map_err(pg_error)?;
+            }
 
             transaction.commit().await.map_err(pg_error)?;
             Ok(((), client))
@@ -1351,7 +1506,10 @@ mod pg_smoke {
                 .expect("push");
 
             // Re-push is idempotent by op id.
-            store.push_ops(&[set_op.clone()]).await.expect("repush");
+            store
+                .push_ops(std::slice::from_ref(&set_op))
+                .await
+                .expect("repush");
 
             let pulled = store.fetch_ops(0, 10).await.expect("fetch ops");
             assert_eq!(pulled.len(), 2, "op log contains exactly the two ops");

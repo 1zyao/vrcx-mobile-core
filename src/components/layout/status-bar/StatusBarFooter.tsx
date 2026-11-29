@@ -10,6 +10,7 @@ import {
     ProfileBackupSegment,
     WorldCollectionImportSegment
 } from './BackgroundTaskSegments';
+import { ChatboxToggle } from './ChatboxToggle';
 import {
     RealtimeConnectionSegment,
     ServersSegment
@@ -26,6 +27,7 @@ import { NowPlayingSegment } from './NowPlayingSegment';
 import { OfflineRecordIndicator } from './OfflineRecordIndicator';
 import { ProxySegment } from './ProxySegment';
 import type { StatusBarFooterProps } from './statusBarTypes';
+import { SyncStatusIndicator } from './SyncStatusIndicator';
 import { AppUptimeSegment, ClocksSegment } from './TimeSegments';
 import { ZoomSegment } from './ZoomSegment';
 
@@ -57,6 +59,7 @@ export const StatusBarFooter = forwardRef<HTMLElement, StatusBarFooterProps>(
 
         const sessionActions = (
             <>
+                <ChatboxToggle />
                 <DoNotDisturbMenu />
                 <GameIsolationToggle />
                 <BackgroundModeButton />
@@ -122,6 +125,7 @@ export const StatusBarFooter = forwardRef<HTMLElement, StatusBarFooterProps>(
                         ) : null}
                         <DesktopWidgetToggle />
                         <OfflineRecordIndicator />
+                        <SyncStatusIndicator />
                         <ProxySegment
                             open={proxyEditorOpen}
                             onOpenChange={onProxyEditorOpenChange}

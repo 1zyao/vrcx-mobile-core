@@ -483,7 +483,7 @@ fn derive_key_columns(
             let unique = row.get(2).and_then(Value::as_i64).unwrap_or(0) == 1;
             let name = row.get(1).and_then(Value::as_str).map(str::to_string)?;
             let seq = row.first().and_then(Value::as_i64).unwrap_or(0);
-            Some((seq, name)).filter(|_| unique)
+            unique.then_some((seq, name))
         })
         .collect();
     unique_indexes.sort();
@@ -929,6 +929,9 @@ pub fn outbox_take(
     })
 }
 
+// The op derivation needs every part of the row context; a params struct
+// here would only move the same eight values one level down.
+#[allow(clippy::too_many_arguments)]
 fn derive_set_ops(
     tx: &crate::database::DatabaseWriteTransaction<'_>,
     seq: i64,
@@ -1241,6 +1244,13 @@ pub fn apply_pulled_ops(
         for op in ops {
             if op.device == device_id {
                 stats.skipped_self += 1;
+                continue;
+            }
+            // Defensive: a peer (or a row written before the exclusion list
+            // grew) must not be able to overwrite this device's credentials or
+            // per-device settings.
+            if op.table == "configs" && !config_op_is_syncable(op) {
+                stats.skipped_missing += 1;
                 continue;
             }
             let Some(columns) = plans.get(&op.table).cloned() else {
@@ -1845,6 +1855,49 @@ pub fn read_table_chunk(
 /// Build the bootstrap ops for one row. Counter fields split into increment
 /// facts (exact sums across independently seeded devices); the snapshot is
 /// seeded so later takes diff from the pushed value.
+/// Whether one `configs` row may travel between devices.
+///
+/// The capture trigger already filters these on live writes, but bootstrap
+/// reads the table directly and pulls apply whatever the remote holds, so both
+/// paths need the same predicate.
+pub fn config_row_is_syncable(columns: &[String], row: &[Value]) -> bool {
+    let column = |name: &str| {
+        columns
+            .iter()
+            .position(|column| column == name)
+            .and_then(|index| row.get(index))
+    };
+    let Some(key) = column("key").and_then(Value::as_str) else {
+        return true;
+    };
+    if !vrcx_0_contracts::is_config_key_syncable(&key.to_ascii_lowercase()) {
+        return false;
+    }
+    // Sealed values are encrypted with a machine-bound key: useless elsewhere.
+    !matches!(
+        column("value").and_then(Value::as_str),
+        Some(value) if value.starts_with("enc1:")
+    )
+}
+
+fn config_op_is_syncable(op: &SyncOpRecord) -> bool {
+    let key = op
+        .entity_key
+        .first()
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    if !vrcx_0_contracts::is_config_key_syncable(&key.to_ascii_lowercase()) {
+        return false;
+    }
+    !matches!(
+        op.payload
+            .as_ref()
+            .and_then(|payload| payload.get("value"))
+            .and_then(serde_json::Value::as_str),
+        Some(value) if value.starts_with("enc1:")
+    )
+}
+
 pub fn bootstrap_set_ops(
     db: &DatabaseService,
     plan: &TablePlan,
