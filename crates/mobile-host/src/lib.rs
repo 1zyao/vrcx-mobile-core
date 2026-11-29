@@ -384,6 +384,40 @@ async fn app__vrchat_auth_auto_login_start(
 /// The request itself is built by `VrchatRemoteFacade::avatar_styles`
 /// (crates/application/src/remote/vrchat_facade.rs), so the endpoint path, method and
 /// scope are not duplicated here.
+/// 手机 App 的发行版本，由构建脚本从 `gradle/libs.versions.toml` 注入。
+///
+/// 回退到本 crate 版本，好让裸 `cargo build`（测试、probe）仍然可用——那个回退值正是发行 APK 以前上报的 `0.1.0`。
+pub fn app_version() -> &'static str {
+    option_env!("VRCM_APP_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
+/// 上游 VRCX-0 的版本（核心版本），由构建脚本从 `src-tauri/Cargo.toml` 注入。
+pub fn core_version() -> &'static str {
+    option_env!("VRCM_CORE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
+/// 版本信息：核心自己的版本 + 手机 App 的版本。
+///
+/// 两者一起返回，是因为它们来源不同、含义不同：核心版本是上游 VRCX-0 的版本（随合并上游变化），App 版本来自
+/// `gradle/libs.versions.toml`，由构建脚本注入到核心里。设置页的「关于」把两者并列显示，用户报问题时也能区分
+/// "App 是新的、核心是旧的" 这种情况。
+#[derive(serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+struct CoreVersionOutput {
+    core_version: &'static str,
+    app_version: &'static str,
+}
+
+async fn app__core_version(
+    _state: Arc<RuntimeHostState>,
+    _args: serde_json::Value,
+) -> Result<CoreVersionOutput, CommandError> {
+    Ok(CoreVersionOutput {
+        core_version: core_version(),
+        app_version: app_version(),
+    })
+}
+
 async fn app__config_list_values(
     state: Arc<RuntimeHostState>,
     _args: serde_json::Value,
@@ -2025,6 +2059,10 @@ async fn app__social_friend_roster_baseline_get(
 /// The command surface exposed to the phone UI.
 pub fn build_registry() -> CommandRegistry<RuntimeHostState> {
     let mut registry = CommandRegistry::new();
+    registry.register_typed::<serde_json::Value, CoreVersionOutput, _, _>(
+        "app__core_version",
+        app__core_version,
+    );
     registry.register_typed::<serde_json::Value, Vec<vrcx_0_contracts::ConfigReadEntry>, _, _>(
         "app__config_list_values",
         app__config_list_values,
@@ -2611,7 +2649,7 @@ mod tests {
         ] {
             assert!(registry.contains(name), "missing command: {name}");
         }
-        assert_eq!(registry.len(), 110);
+        assert_eq!(registry.len(), 111);
     }
 }
 

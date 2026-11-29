@@ -44,6 +44,8 @@ use vrcx_0_composition::{
 fn install_tls_crypto_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
+
+
 /// Builds the runtime host rooted at `app_data_dir`.
 ///
 /// `device_name` is what this installation reports to remote sync presence (`_sync_devices`). The
@@ -77,7 +79,12 @@ pub fn build_host(app_data_dir: &Path, device_name: &str) -> Result<RuntimeHostS
         realtime_origin: "mobile".to_string(),
         launched_from_autostart: false,
         app_data_dir: resolution,
-        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        // The *app's* version, not this crate's. `mobile-core` is a fork-only crate that never follows the
+        // Android/iOS release numbering, so `CARGO_PKG_VERSION` made every released APK report `0.1.0` - which is
+        // what the remote-sync device list showed for the phone, and what the core used for update checks and the
+        // web user agent. The build script injects the value from Gradle (`app-version` in libs.versions.toml);
+        // the fallback keeps a plain `cargo build` working.
+        app_version: vrcx_0_mobile_host::app_version().to_string(),
         device_hostname: device_name.trim().to_string(),
         profile: RuntimeHostProfile::HeadlessData,
         database_maintenance_cache_dir: Some(app_data_dir.join("cache")),
