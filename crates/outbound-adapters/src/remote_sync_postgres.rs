@@ -530,7 +530,6 @@ impl ToSql for PgValue {
                 <Value as ToSql>::to_sql(value, &tokio_postgres::types::Type::JSONB, out)
             }
         }
-        .map_err(Into::into)
     }
 
     fn accepts(_ty: &tokio_postgres::types::Type) -> bool {

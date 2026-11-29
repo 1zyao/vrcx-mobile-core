@@ -80,16 +80,13 @@ pub fn avatar_history_list(
     user_id: String,
     limit: i64,
 ) -> vrcx_0_persistence::Result<Vec<vrcx_0_contracts::AvatarCacheOutput>> {
-    vrcx_0_persistence::avatars::avatar_history_list(state.database().as_ref(), user_id, limit)
-        .map_err(Into::into)
-}
+    vrcx_0_persistence::avatars::avatar_history_list(state.database().as_ref(), user_id, limit)}
 
 /// `app__avatar_tags_distinct`: every tag string in use, for the tag filter.
 pub fn avatar_tags_distinct(
     state: &RuntimeHostState,
 ) -> vrcx_0_persistence::Result<Vec<String>> {
-    vrcx_0_persistence::avatars::avatar_tags_distinct(state.database().as_ref()).map_err(Into::into)
-}
+    vrcx_0_persistence::avatars::avatar_tags_distinct(state.database().as_ref())}
 
 /// `app__my_avatars_get`: the signed-in account's own avatars.
 ///

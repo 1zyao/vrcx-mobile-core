@@ -77,6 +77,7 @@ vrchat_launch_pipe          screenshot_cache（Android 有限、iOS 基本不行
 最初计划"摘掉 5 个桌面 crate + 新建 `runtime-host-mobile`"，实测证明**不需要**：
 把两个不兼容的 C crate 门控掉之后，`host-desktop` 和 `runtime-host-desktop` 原样就能编过 Android，
 `composition` 更是完全没动过。代价是移动端多带了一些无用代码，好处是改动面小、和上游结构一致。
+
 - [ ] **`game_log_watcher` 加 feature 关闭**（低优先）
       `start()` 只在 `cfg(windows)`、`start_without_process_monitor()` 只在 `cfg(linux)`。
       实测 Android 上**不报错**，只是这些函数变成 dead code（11 条 warning）。
@@ -236,11 +237,11 @@ npx tauri android build --debug --apk --target aarch64
 
 三个运行时阻塞的实测证据：
 
-| # | 修复 | 实测证据 |
-|---|---|---|
-① | app data dir | `/data/user/0/com.vrcx_0.app/files/VRCX-0/` 下生成 `VRCX-0.sqlite3` (282 KB) + `-wal`/`-shm` |
-③ | secrets key | `secrets.key` **32 字节**，权限 `-rw-------` |
-② | TLS webpki roots | **只有编译级验证** —— 需要真实 VRChat 账号登录才能触发 HTTPS/WS，未验 |
+| #   | 修复             | 实测证据                                                                                     |
+| --- | ---------------- | -------------------------------------------------------------------------------------------- |
+| ①   | app data dir     | `/data/user/0/com.vrcx_0.app/files/VRCX-0/` 下生成 `VRCX-0.sqlite3` (282 KB) + `-wal`/`-shm` |
+| ③   | secrets key      | `secrets.key` **32 字节**，权限 `-rw-------`                                                 |
+| ②   | TLS webpki roots | **只有编译级验证** —— 需要真实 VRChat 账号登录才能触发 HTTPS/WS，未验                        |
 
 ## 关键前提：依赖必须 vendored
 
@@ -272,21 +273,21 @@ D:\Tools\...\registry       ← 无标签（默认 Medium）
 `buildFriendsSidebarVirtualRows`（`components/sidebar/friends-sidebar/friendsSidebarVirtualRowBuilder.ts:185`）
 要 14 个入参，来源已全部定位到 `components/sidebar/FriendsSidebar.tsx`：
 
-| 入参 | 来源 | 行号 |
-|---|---|---|
-`locationTimesByUserId` | `useFriendLocationTimeStore(s => s.byUserId)` | 161 |
-`sortContext` | `useFriendSortContext([sidebarSortMethod1..3], locationTimesByUserId)` | 164 |
-`favoriteFriendGroups` / `favoriteFriendIds` / `groupedFavoriteFriendIdsByGroupKey` / `localFriendFavoriteGroups` / `localFriendFavorites` | `useFriendsSidebarFavoriteState()` | 172–178 |
-显示偏好（`randomUserColours` / `showSidebarAvatarFrame` / `showSidebarNameplate` / `trustColor` / `showInstanceIdInLocation` / `ageGatedInstancesVisible`） | `useFriendsSidebarDisplayPreferences()` | 180–188 |
-`openGroups` | `useFriendsSidebarPreferences()` | 189–190 |
-`currentLocation` / `currentInviteLocation` | `useCurrentInviteContext()` | 192–196 |
-`currentLocationSnapshot` | useMemo，用 `resolveObservedPlayerUserIds(...)` | 197–214 |
-`rows` | useMemo（好友记录主表） | 242 |
-`favoriteRows` | useMemo | 481 |
-`onlineRows` | useMemo | 507 |
-`activeRows` | useMemo | 532 |
-`offlineRows` | useMemo | 555 |
-`favoriteGroupSections` | useMemo | 578 |
+| 入参                                                                                                                                                         | 来源                                                                   | 行号    |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- | ------- |
+| `locationTimesByUserId`                                                                                                                                      | `useFriendLocationTimeStore(s => s.byUserId)`                          | 161     |
+| `sortContext`                                                                                                                                                | `useFriendSortContext([sidebarSortMethod1..3], locationTimesByUserId)` | 164     |
+| `favoriteFriendGroups` / `favoriteFriendIds` / `groupedFavoriteFriendIdsByGroupKey` / `localFriendFavoriteGroups` / `localFriendFavorites`                   | `useFriendsSidebarFavoriteState()`                                     | 172–178 |
+| 显示偏好（`randomUserColours` / `showSidebarAvatarFrame` / `showSidebarNameplate` / `trustColor` / `showInstanceIdInLocation` / `ageGatedInstancesVisible`） | `useFriendsSidebarDisplayPreferences()`                                | 180–188 |
+| `openGroups`                                                                                                                                                 | `useFriendsSidebarPreferences()`                                       | 189–190 |
+| `currentLocation` / `currentInviteLocation`                                                                                                                  | `useCurrentInviteContext()`                                            | 192–196 |
+| `currentLocationSnapshot`                                                                                                                                    | useMemo，用 `resolveObservedPlayerUserIds(...)`                        | 197–214 |
+| `rows`                                                                                                                                                       | useMemo（好友记录主表）                                                | 242     |
+| `favoriteRows`                                                                                                                                               | useMemo                                                                | 481     |
+| `onlineRows`                                                                                                                                                 | useMemo                                                                | 507     |
+| `activeRows`                                                                                                                                                 | useMemo                                                                | 532     |
+| `offlineRows`                                                                                                                                                | useMemo                                                                | 555     |
+| `favoriteGroupSections`                                                                                                                                      | useMemo                                                                | 578     |
 
 另外需要：`friendsById`、`onlineIds`、`allActiveIds`、`allOfflineIds`、`filterIdsByQuery`（过滤搜索框）。
 
@@ -363,11 +364,11 @@ icacls 'D:\vrcx0\mobile' /setintegritylevel '(OI)(CI)M'
 
 因此以下两个临时方案可以退役（待重新验证 APK 构建后删除）：
 
-| 临时方案 | 状态 |
-|---|---|
-`CFLAGS_aarch64_linux_android=-save-temps=obj` | 已不需要 |
-`DOCS_RS=1`（跳过插件 provision） | 应可去掉，插件能正常写 registry 了 |
-`vendor/`（1.19 GB，为了绕开写入限制） | 也许可以去掉，待验证 |
+| 临时方案                                       | 状态                               |
+| ---------------------------------------------- | ---------------------------------- |
+| `CFLAGS_aarch64_linux_android=-save-temps=obj` | 已不需要                           |
+| `DOCS_RS=1`（跳过插件 provision）              | 应可去掉，插件能正常写 registry 了 |
+| `vendor/`（1.19 GB，为了绕开写入限制）         | 也许可以去掉，待验证               |
 
 注：`std::env::temp_dir()` 在测试里已改为工作区目录，可保留（无害且更快）。
 
@@ -385,7 +386,8 @@ logcat FATAL / AndroidRuntime / ClassNotFound           → 无
 是因为插件写不进 registry、Android 模块没进 APK；现在自动 provision，崩溃消失。
 
 手机端独立入口也验证可用：`dist-mobile` + `mobile.html` → 底栏 Home/Favorites/Inbox
-+ 独立圆形搜索钮（VRCM 1.1.4 的导航形态），页面路由到 stub。
+
+- 独立圆形搜索钮（VRCM 1.1.4 的导航形态），页面路由到 stub。
 
 `vendor/`（1.19 GB）尚未验证能否删除 —— 留待下一步。
 
@@ -570,13 +572,13 @@ fun startVrcxCore(filesDir: String): VrcxCoreClient?
 
 ### AuthService 改造还缺的命令
 
-| AuthService 方法 | 需要的核心命令 | 状态 |
-|---|---|---|
-`login()` | `app__vrchat_auth_session_start` | ✅ 已注册 |
-`verify()` | `app__vrchat_auth_session_respond` | ✅ 已注册 |
-`currentUser()` | `app__vrchat_auth_current_user_get` | ⬜ 未注册 |
-`logout()` | `app__vrchat_auth_session_end` | ⬜ 未注册 |
-`restoreAuth()` | `app__vrchat_auth_saved_snapshot_get` | ⬜ 未注册 |
+| AuthService 方法 | 需要的核心命令                        | 状态      |
+| ---------------- | ------------------------------------- | --------- |
+| `login()`        | `app__vrchat_auth_session_start`      | ✅ 已注册 |
+| `verify()`       | `app__vrchat_auth_session_respond`    | ✅ 已注册 |
+| `currentUser()`  | `app__vrchat_auth_current_user_get`   | ⬜ 未注册 |
+| `logout()`       | `app__vrchat_auth_session_end`        | ⬜ 未注册 |
+| `restoreAuth()`  | `app__vrchat_auth_saved_snapshot_get` | ⬜ 未注册 |
 
 所以下一步：把这 3 条注册进 mobile-host，再改 AuthService 的内部。
 
@@ -625,6 +627,7 @@ coreState.also {
 ```
 
 好处：
+
 - 登录真的走核心（VRChat 请求由 Rust 发出），**VRCM 不再自己连 VRChat**
 - 簿记不动，20+ 依赖方无感
 - 有 `isVrcxCoreReady()` 兜底，核心没起来就退回旧路径，不会把 app 锁死
@@ -652,12 +655,14 @@ val state = if (isVrcxCoreReady()) {
 `emitAuthed` 等簿记原样保留，20+ 依赖方无感。
 
 新增文件：
+
 ```
 commonMain/mobilecore/AuthStateMapping.kt   LoginSessionState → VRCM AuthState
 commonMain/mobilecore/VrcxCoreClient.kt      + loginBasic / loginRespond
 ```
 
 映射规则：
+
 ```
 Authenticated            → AuthState.Authed
 Challenge(mode=emailOtp) → AuthState.NeedEmailCode
@@ -682,6 +687,7 @@ I VrcxCore: feedRows ok: []
 
 **真实账号登录** —— 需要在界面上输入账号密码，这一步没法用 adb 自动化（Compose 输入框）。
 下次需要人工点一次登录，确认：
+
 - logcat 里能看到核心调用
 - 登录成功后 `emitAuthed` 正常发会话
 - VRChat 请求确实由 Rust 发出（VRCM 侧没有 `authApi` 的网络日志）
@@ -707,6 +713,7 @@ return authApi.verify(verifyCode, authType).let { if (it.isSuccess) emitAuthed(p
 ```
 
 **所以现在的实际状态是：**
+
 - 登录那一次 POST 由核心发出 ✅
 - 紧接着 `emitAuthed` 又用 `authApi.userRes()` 拉一次当前用户 ❌ （VRCM 自己的客户端）
 - cookie 也从 VRCM 自己的 `cookiesStorage` 读，而不是核心的 cookie jar ❌
@@ -764,10 +771,10 @@ pub struct AuthenticatedRuntimeSession {
 
 ### 效果
 
-| 环节 | 之前 | 现在 |
-|---|---|---|
-登录 POST | 核心 | 核心 |
-拉当前用户 | `authApi.userRes()` ❌ | 登录响应里的 `current_user` ✅ |
+| 环节       | 之前                   | 现在                           |
+| ---------- | ---------------------- | ------------------------------ |
+| 登录 POST  | 核心                   | 核心                           |
+| 拉当前用户 | `authApi.userRes()` ❌ | 登录响应里的 `current_user` ✅ |
 
 登录链路里 VRCM 自己的 VRChat 请求已经没有了。
 
@@ -785,12 +792,12 @@ pub struct AuthenticatedRuntimeSession {
 
 ## 登录生命周期全部走核心（2026-11-17）
 
-| 方法 | 核心命令 | 状态 |
-|---|---|---|
-`login()` | `app__vrchat_auth_session_start` | ✅ |
-`verify()` | `app__vrchat_auth_session_respond` | ✅ |
-`restoreAuth()` | `app__vrchat_auth_auto_login_start` | ✅ |
-`logout()` | `app__vrchat_auth_session_end` | ✅ |
+| 方法            | 核心命令                            | 状态 |
+| --------------- | ----------------------------------- | ---- |
+| `login()`       | `app__vrchat_auth_session_start`    | ✅   |
+| `verify()`      | `app__vrchat_auth_session_respond`  | ✅   |
+| `restoreAuth()` | `app__vrchat_auth_auto_login_start` | ✅   |
+| `logout()`      | `app__vrchat_auth_session_end`      | ✅   |
 
 `restoreAuth` 不再是"读 AccountDto → 重放 cookie → 问 VRChat 要用户"，而是：
 
@@ -1049,6 +1056,7 @@ cargo test -p vrcx-0-mobile-core   → 4 passed
 ## 事件通道：Kotlin 侧已写，但握手失败（2026-11-17）
 
 新增：
+
 ```
 commonMain/mobilecore/CoreEvents.kt    CoreEvents(baseUrl).stream(): Flow<CoreEvent>
 androidMain/MainActivity.kt            启动时 collect 并打日志
@@ -1299,13 +1307,13 @@ I VrcxCore: probe vrchatGet(config) ok: {...}
 
 ### 已知限制（子代理列出，我确认需要处理）
 
-| 限制 | 影响 | 处理 |
-|---|---|---|
-**无 `WebSocketCapability`** | VRCM 自己的 `WebSocketApi`（连 VRChat pipeline）会以 "Engine doesn't support WebSocketCapability" 失败 | 这本来就是要去掉的东西（实时改由核心的 `/api/events` 提供），但需要显式移除/改造，否则登录后会报错 |
-无 `Set-Cookie` | `HttpCookies` 收不到任何 cookie | 前提成立（核心持 cookie），无需处理 |
-`HttpTimeout` 不生效 | 核心卡住时请求会一直挂着 | 应把 invoke 包进 `withTimeout` |
-响应无 content-type | 默认按 `application/json` | 需要核心回传响应头才能根治 |
-二进制 body 会退化 | 文件上传不可用 | 后续按需处理 |
+| 限制                         | 影响                                                                                                   | 处理                                                                                               |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| **无 `WebSocketCapability`** | VRCM 自己的 `WebSocketApi`（连 VRChat pipeline）会以 "Engine doesn't support WebSocketCapability" 失败 | 这本来就是要去掉的东西（实时改由核心的 `/api/events` 提供），但需要显式移除/改造，否则登录后会报错 |
+| 无 `Set-Cookie`              | `HttpCookies` 收不到任何 cookie                                                                        | 前提成立（核心持 cookie），无需处理                                                                |
+| `HttpTimeout` 不生效         | 核心卡住时请求会一直挂着                                                                               | 应把 invoke 包进 `withTimeout`                                                                     |
+| 响应无 content-type          | 默认按 `application/json`                                                                              | 需要核心回传响应头才能根治                                                                         |
+| 二进制 body 会退化           | 文件上传不可用                                                                                         | 后续按需处理                                                                                       |
 
 ---
 
@@ -1556,6 +1564,7 @@ state.start_headless_backend_runtime(...).await
 ```
 
 要接总线需要：
+
 1. 把 `state` 包成 `Arc`（会牵动 main.rs 里后续所有使用点）
 2. 装一个 **tee sink** —— headless 的控制台 sink 不能因为启用总线而失效，
    两个 sink 都要收到事件
@@ -1657,7 +1666,13 @@ command bus only: backend runtime not started
 **2) 未知命令** → 结构化错误
 
 ```json
-{"error":{"code":"unsupported","message":"`app__nope` is not available on this transport"},"ok":false}
+{
+    "error": {
+        "code": "unsupported",
+        "message": "`app__nope` is not available on this transport"
+    },
+    "ok": false
+}
 ```
 
 **3) feed 查询（真实 SQLite）** → `{"ok":true,"result":[]}`
@@ -1676,11 +1691,11 @@ command bus only: backend runtime not started
 
 ### 验证对比
 
-| 项 | 之前 | 现在 |
-|---|---|---|
-编译 | ✅ | ✅ |
-端口绑定 | ✅ 日志证明 | ✅ |
-**实际请求** | ❌ 进程退出抢不到窗口 | ✅ 三个请求都有响应 |
+| 项           | 之前                  | 现在                |
+| ------------ | --------------------- | ------------------- |
+| 编译         | ✅                    | ✅                  |
+| 端口绑定     | ✅ 日志证明           | ✅                  |
+| **实际请求** | ❌ 进程退出抢不到窗口 | ✅ 三个请求都有响应 |
 
 ---
 
@@ -1707,10 +1722,10 @@ body = {"CampaignStatus":"Disabled","DisableBackgroundPreloads":true,
 
 一条 `app__web_execute` 现在在**两个宿主上都验证过**：
 
-| 宿主 | 传输 | 验证方式 |
-|---|---|---|
-手机（mobile-core） | loopback 随机端口 | 真机 logcat，拿到 `config` |
-headless | 固定端口 | curl，`ok=true` + `status=200` + 真实 body |
+| 宿主                | 传输              | 验证方式                                   |
+| ------------------- | ----------------- | ------------------------------------------ |
+| 手机（mobile-core） | loopback 随机端口 | 真机 logcat，拿到 `config`                 |
+| headless            | 固定端口          | curl，`ok=true` + `status=200` + 真实 body |
 
 也就是说"用一条通用代理替掉 41 条逐端点命令"这个决定，在两个部署形态上都成立。
 
@@ -1790,6 +1805,7 @@ WS 收到: {"event":"headlessProbe","payload":{"ok":true}}
 ```
 
 预期：
+
 - 如果 2FA：先看到 `login -> NeedTFA`，输入验证码后 `verify -> Authed`
 - 成功后应看到 `emitAuthed coreUser=true`（说明没再发 VRChat 请求）
 - 然后好友列表会自动经由核心加载（`FriendsApi.fetchFriendList` → 引擎 → 核心）
@@ -1821,6 +1837,7 @@ logcat 里**没有任何 `[VrcxCore] proxy ...` 行** —— 说明 VRCM 自己�
 在登录前**根本不发请求**（登录页不需要 API 调用）。
 
 所以「所有 HTTP 走核心」这句话目前仍是推断：
+
 - 引擎已接进 `NetworkModule`（编译通过）
 - 但没有任何一次真实的 VRCM 请求穿过它
 

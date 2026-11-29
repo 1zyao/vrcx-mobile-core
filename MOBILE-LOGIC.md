@@ -77,28 +77,28 @@ logout()      → logout()                           app__vrchat_auth_session_en
 
 ### A. 契约形状靠猜（4 个，都造成了实际故障）
 
-| # | 问题 | 症状 | 根因 |
-|---|---|---|---|
-1 | `{"input": {...}}` 多包一层 | `missing field \`mode\`` | 没确认 `register_typed` 是把整个 args 反序列化 |
-2 | 枚举 tag 大小写 | `login -> Unauthorized attempt=null`（收到验证码却报未知错误） | `rename_all="camelCase"` 输出小写 `challenge`，我按大写匹配 |
-3 | `HttpTimeoutCapability` 未声明 | 登录成功后第一个请求抛 `IllegalArgumentException` | Ktor 要求引擎声明 capability，我以为是"超时不生效"这种温和问题 |
-4 | `attemptId` 字段来源 | 2FA 无法继续 | 同 #2，解析失败导致 attemptId=null |
+| #   | 问题                           | 症状                                                           | 根因                                                           |
+| --- | ------------------------------ | -------------------------------------------------------------- | -------------------------------------------------------------- |
+| 1   | `{"input": {...}}` 多包一层    | `missing field \`mode\``                                       | 没确认 `register_typed` 是把整个 args 反序列化                 |
+| 2   | 枚举 tag 大小写                | `login -> Unauthorized attempt=null`（收到验证码却报未知错误） | `rename_all="camelCase"` 输出小写 `challenge`，我按大写匹配    |
+| 3   | `HttpTimeoutCapability` 未声明 | 登录成功后第一个请求抛 `IllegalArgumentException`              | Ktor 要求引擎声明 capability，我以为是"超时不生效"这种温和问题 |
+| 4   | `attemptId` 字段来源           | 2FA 无法继续                                                   | 同 #2，解析失败导致 attemptId=null                             |
 
 ### B. 传输层的真实限制（2 个，属设计取舍但代价明确）
 
-| # | 问题 | 影响 | 处理 |
-|---|---|---|---|
-5 | `web_execute` 返回 `data: String` | **二进制退化 → 头像/图片全坏** | 已改用独立客户端给 Coil，绕过核心 |
-6 | 引擎不声明 `WebSocketCapability` | VRCM 自己的 VRChat WS 无法工作 | 已停止它（实时改由核心提供），但 VRCM 侧的事件消费还没接 |
+| #   | 问题                              | 影响                           | 处理                                                     |
+| --- | --------------------------------- | ------------------------------ | -------------------------------------------------------- |
+| 5   | `web_execute` 返回 `data: String` | **二进制退化 → 头像/图片全坏** | 已改用独立客户端给 Coil，绕过核心                        |
+| 6   | 引擎不声明 `WebSocketCapability`  | VRCM 自己的 VRChat WS 无法工作 | 已停止它（实时改由核心提供），但 VRCM 侧的事件消费还没接 |
 
 ### C. 构建与工具事故（4 个，全是我操作层面）
 
-| # | 问题 | 后果 |
-|---|---|---|
-7 | 改了 Rust 没重编译 `.so` | 两次装到旧库，报"命令不存在"，我误判为注册问题 |
-8 | `build-core.ps1` 用 Hashtable 过滤 | `-Abi x86_64` 静默什么都不做、退出码 0 |
-9 | NDK clang wrapper 缺 API level | 链接失败，且 Gradle 那次因此被误判成"环境差异"，白花数轮 |
-10 | PowerShell 正则/`Replace` 误伤源码 | 4 次：吃掉泛型、反引号未转义、匹配错位置、大小写不敏感去重删掉 import |
+| #   | 问题                               | 后果                                                                  |
+| --- | ---------------------------------- | --------------------------------------------------------------------- |
+| 7   | 改了 Rust 没重编译 `.so`           | 两次装到旧库，报"命令不存在"，我误判为注册问题                        |
+| 8   | `build-core.ps1` 用 Hashtable 过滤 | `-Abi x86_64` 静默什么都不做、退出码 0                                |
+| 9   | NDK clang wrapper 缺 API level     | 链接失败，且 Gradle 那次因此被误判成"环境差异"，白花数轮              |
+| 10  | PowerShell 正则/`Replace` 误伤源码 | 4 次：吃掉泛型、反引号未转义、匹配错位置、大小写不敏感去重删掉 import |
 
 ## 六、诚实的结论
 
@@ -411,6 +411,7 @@ UsersApi                      23 个文件
 ## 动手顺序（不是按数量，而是按「后端是否已有对应能力」）
 
 **第 1 批（后端已有，纯 db 读）**
+
 ```
 feed        ✅ app__feed_rows_query 已验证 → 已接线
 favorites   app__* favorites 相关（待 curl 验证）
@@ -418,6 +419,7 @@ avatars     app__* avatar 相关（待 curl 验证）
 ```
 
 **第 2 批（需要移植 social / moderation 服务）**
+
 ```
 friends     app__social_friend_roster_baseline_get
 notifications app__* notification 相关
@@ -425,6 +427,7 @@ groups      app__user_groups_overview_get
 ```
 
 **第 3 批（写操作，风险最高，最后做）**
+
 ```
 InviteApi / FileApi / 各种 moderation 动作
 ```
@@ -463,13 +466,13 @@ VRCM 不再有任何"发请求给 VRChat"的代码，也不再自己维护登录
 
 **18 个域里，现在只有 feed 能服务。**
 
-| 检查项 | 结果 |
-|---|---|
-fork 的 host 有 `local_data()` | ❌ 没有 |
-fork 的 host 有 `social()` | ❌ 没有 |
-`feed_rows_query` | ✅ 对 db 的**自由函数**，所以能用 |
-`favorite_list` | 只在 `application-realtime/src/ports.rs` 作为 **trait 方法**存在 |
-cloud 的 `local_data()` 门面 | 不在 `cloud/crates/server/src` 里（在上层 assembly） |
+| 检查项                         | 结果                                                             |
+| ------------------------------ | ---------------------------------------------------------------- |
+| fork 的 host 有 `local_data()` | ❌ 没有                                                          |
+| fork 的 host 有 `social()`     | ❌ 没有                                                          |
+| `feed_rows_query`              | ✅ 对 db 的**自由函数**，所以能用                                |
+| `favorite_list`                | 只在 `application-realtime/src/ports.rs` 作为 **trait 方法**存在 |
+| cloud 的 `local_data()` 门面   | 不在 `cloud/crates/server/src` 里（在上层 assembly）             |
 
 也就是说：**除了 feed，其它域都要先把 VRCX 的服务端门面（local_data / social）移植进 fork，
 命令才能注册。** 这不是"改调用点"能解决的，是移植工作。
@@ -503,19 +506,19 @@ cloud 的 `local_data()` 门面 | 不在 `cloud/crates/server/src` 里（在上�
 
 然后逐条比对 VRCM `AvatarsApi` 的 11 个方法：
 
-| VRCM | VRCX 规范命令 | 备注 |
-|---|---|---|
-`getAvatarStyles` | `app__vrchat_avatar_styles_get` | 读 |
-`getAvatars` | `app__vrchat_avatar_list_by_user_get` | 读 |
-`getAvatarById` | `app__my_avatar_by_id_get` | 读 |
-`getFavoritedAvatars` | `app__favorite_list {kind:"avatar"}` | ✅ 已在本 fork 验证过 |
-`selectAvatar` | `app__vrchat_avatar_select` | 写 |
-`selectFallbackAvatar` | `app__vrchat_avatar_select_fallback` | 写 |
-`updateAvatar` | `app__vrchat_avatar_save` | 写 |
-`deleteAvatar` | `app__vrchat_avatar_delete` | 写 |
-`enqueueImpostor` | `app__vrchat_avatar_impostor_create` | 写 |
-`deleteImpostor` | `app__vrchat_avatar_impostor_delete` | 写 |
-`getImpostorQueueStats` | **无对应** | VRCX 不提供 |
+| VRCM                    | VRCX 规范命令                         | 备注                  |
+| ----------------------- | ------------------------------------- | --------------------- |
+| `getAvatarStyles`       | `app__vrchat_avatar_styles_get`       | 读                    |
+| `getAvatars`            | `app__vrchat_avatar_list_by_user_get` | 读                    |
+| `getAvatarById`         | `app__my_avatar_by_id_get`            | 读                    |
+| `getFavoritedAvatars`   | `app__favorite_list {kind:"avatar"}`  | ✅ 已在本 fork 验证过 |
+| `selectAvatar`          | `app__vrchat_avatar_select`           | 写                    |
+| `selectFallbackAvatar`  | `app__vrchat_avatar_select_fallback`  | 写                    |
+| `updateAvatar`          | `app__vrchat_avatar_save`             | 写                    |
+| `deleteAvatar`          | `app__vrchat_avatar_delete`           | 写                    |
+| `enqueueImpostor`       | `app__vrchat_avatar_impostor_create`  | 写                    |
+| `deleteImpostor`        | `app__vrchat_avatar_impostor_delete`  | 写                    |
+| `getImpostorQueueStats` | **无对应**                            | VRCX 不提供           |
 
 ## 这改变了工作量判断
 
@@ -542,7 +545,7 @@ VRChat 动作  app__vrchat_avatar_select / _delete / _styles_get …
 
 ## 顺带确认
 
-`app__favorite_list {kind:"avatar"}` 就是 `getFavoritedAvatars` 的实现方式 —— 
+`app__favorite_list {kind:"avatar"}` 就是 `getFavoritedAvatars` 的实现方式 ——
 所以 favorites 那条命令不只服务收藏页，也服务头像页。一个命令覆盖两处需求。
 
 ---
@@ -744,16 +747,16 @@ GET /auth/user/favoritelimits  → app__social_favorites_baseline_get
 
 ## 已清零（运行时验证：0 条 proxy）
 
-| 域 | 方法 |
-|---|---|
-| 登录/会话 | `auth_session_*`、`auto_login_start`、`current_user` |
-| 好友 | `friendsFlow`（roster baseline + presence 合并） |
-| 收藏 | `fetchFavorite`、`getFavoriteGroupsByType`、`getFavoriteLimits`、`deleteFavorite` |
-| 用户 | `fetchUser`、`fetchUserRaw`、profile 读取 |
-| 群组 | `fetchGroup` |
-| 实例 | `instanceByLocation` |
-| 通知 | `fetchNotifications`、`fetchNotificationsV2` |
-| 动态 | `feed_rows_query`（本地读模型） |
+| 域        | 方法                                                                              |
+| --------- | --------------------------------------------------------------------------------- |
+| 登录/会话 | `auth_session_*`、`auto_login_start`、`current_user`                              |
+| 好友      | `friendsFlow`（roster baseline + presence 合并）                                  |
+| 收藏      | `fetchFavorite`、`getFavoriteGroupsByType`、`getFavoriteLimits`、`deleteFavorite` |
+| 用户      | `fetchUser`、`fetchUserRaw`、profile 读取                                         |
+| 群组      | `fetchGroup`                                                                      |
+| 实例      | `instanceByLocation`                                                              |
+| 通知      | `fetchNotifications`、`fetchNotificationsV2`                                      |
+| 动态      | `feed_rows_query`（本地读模型）                                                   |
 
 ## 仍走透传的方法（按文件）
 
@@ -820,25 +823,25 @@ VRChat proxy 请求：0 条
 
 ## 已经由核心提供的读（各轮 curl + 真机验证）
 
-| 域 | 命令 | 验证方式 |
-|---|---|---|
-| 动态 | `app__feed_rows_query` | 本地读模型，顶部为 04:46 的真实记录 |
-| 通知 | `app__notification_list_query` | curl 10 条真实数据 |
-| 好友 | `app__social_friend_roster_baseline_get` | count=69 |
-| 收藏 | `app__social_favorites_baseline_get` | 77 条 `remoteFavoritesById` |
-| 收藏详情（模型） | `app__favorite_details_hydrate` | `requestedIds` 触发抓取；真机模型 tab 有内容 |
-| 收藏详情（世界） | `app__vrchat_favorite_worlds_get` | curl 2 条含 favoriteId/favoriteGroup |
-| 世界 | `app__world_get` | summary / full 两态 |
-| 世界搜索 | `app__vrchat_search_worlds_get` | 200，含 `releaseStatus=all` → 403 的坑 |
-| 实例 | `app__vrchat_instance_get` | world=Kyrravik users=3 |
-| 用户 | `app__vrchat_user_get` / `user_profile_get` | 200 |
-| 用户群组 | `app__vrchat_group_user_groups_get` / `user_represented_group_get` | 57 个群组 |
-| 群组 | `app__vrchat_group_get` | 200 |
-| 模型列表 | `app__vrchat_avatar_list_by_user_get` | Salt、白云_EFT |
-| 玩家屏蔽 | `app__local_moderation_list` | 0 条（该库无记录） |
-| 文件元数据 | `app__file_metadata_get` | id / name / ownerId |
-| 文件分析 | `app__vrchat_auth_file_analysis_get` | `variant=security` → fileSize 343682971 |
-| 标记已读 | `app__notification_mark_seen_batch` | 无会话时给可读错误 |
+| 域               | 命令                                                               | 验证方式                                     |
+| ---------------- | ------------------------------------------------------------------ | -------------------------------------------- |
+| 动态             | `app__feed_rows_query`                                             | 本地读模型，顶部为 04:46 的真实记录          |
+| 通知             | `app__notification_list_query`                                     | curl 10 条真实数据                           |
+| 好友             | `app__social_friend_roster_baseline_get`                           | count=69                                     |
+| 收藏             | `app__social_favorites_baseline_get`                               | 77 条 `remoteFavoritesById`                  |
+| 收藏详情（模型） | `app__favorite_details_hydrate`                                    | `requestedIds` 触发抓取；真机模型 tab 有内容 |
+| 收藏详情（世界） | `app__vrchat_favorite_worlds_get`                                  | curl 2 条含 favoriteId/favoriteGroup         |
+| 世界             | `app__world_get`                                                   | summary / full 两态                          |
+| 世界搜索         | `app__vrchat_search_worlds_get`                                    | 200，含 `releaseStatus=all` → 403 的坑       |
+| 实例             | `app__vrchat_instance_get`                                         | world=Kyrravik users=3                       |
+| 用户             | `app__vrchat_user_get` / `user_profile_get`                        | 200                                          |
+| 用户群组         | `app__vrchat_group_user_groups_get` / `user_represented_group_get` | 57 个群组                                    |
+| 群组             | `app__vrchat_group_get`                                            | 200                                          |
+| 模型列表         | `app__vrchat_avatar_list_by_user_get`                              | Salt、白云_EFT                               |
+| 玩家屏蔽         | `app__local_moderation_list`                                       | 0 条（该库无记录）                           |
+| 文件元数据       | `app__file_metadata_get`                                           | id / name / ownerId                          |
+| 文件分析         | `app__vrchat_auth_file_analysis_get`                               | `variant=security` → fileSize 343682971      |
+| 标记已读         | `app__notification_mark_seen_batch`                                | 无会话时给可读错误                           |
 
 注册表：37 条命令。
 
@@ -944,9 +947,10 @@ rows=10
 ### 更正：同步一直是实现的
 
 VRCX 的 remoteSync 是 **PostgreSQL 共享库**（`config:vrcx_remotesync.*`），`crates/application-sync`
-+ `crates/outbound-adapters/src/remote_sync_postgres.rs` 早就在。缺的只有一件事：手机的
-`start_core()` 从没调 `start_data_services()` —— 桌面（`state.rs:1502`）和 headless
-（`startup.rs:165`）都调了，手机没有。
+
+- `crates/outbound-adapters/src/remote_sync_postgres.rs` 早就在。缺的只有一件事：手机的
+  `start_core()` 从没调 `start_data_services()` —— 桌面（`state.rs:1502`）和 headless
+  （`startup.rs:165`）都调了，手机没有。
 
 数据库直接给出证据：
 

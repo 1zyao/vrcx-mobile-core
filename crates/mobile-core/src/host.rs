@@ -95,35 +95,6 @@ pub fn build_host(app_data_dir: &Path, device_name: &str) -> Result<RuntimeHostS
         .map_err(|error| format!("build runtime host: {error}"))
 }
 
-
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Scratch directory inside the workspace: this build machine's tool
-    /// processes cannot write to `%TEMP%`.
-    fn scratch(label: &str) -> std::path::PathBuf {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/test-tmp")
-            .join(format!("compose-{label}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("scratch dir");
-        dir
-    }
-
-    #[test]
-    fn builds_a_headless_host_with_a_local_database() {
-        let dir = scratch("host");
-        let host = build_host(&dir, "test-device").expect("build host");
-
-        // The builder resolves paths and opens the database during finish().
-        assert!(dir.exists(), "app data dir kept");
-        drop(host);
-
-        let _ = std::fs::remove_dir_all(dir);
-    }
-}
-
 /// Moves a database written by an earlier build (`<files>/VRCX-0.sqlite3`) into the app folder now
 /// that the layout matches the desktop (`<files>/VRCX-0/VRCX-0.sqlite3`).
 ///
@@ -157,4 +128,33 @@ fn migrate_legacy_layout(app_data_dir: &Path) -> Result<(), String> {
         })?;
     }
     Ok(())
+}
+
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Scratch directory inside the workspace: this build machine's tool
+    /// processes cannot write to `%TEMP%`.
+    fn scratch(label: &str) -> std::path::PathBuf {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-tmp")
+            .join(format!("compose-{label}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        dir
+    }
+
+    #[test]
+    fn builds_a_headless_host_with_a_local_database() {
+        let dir = scratch("host");
+        let host = build_host(&dir, "test-device").expect("build host");
+
+        // The builder resolves paths and opens the database during finish().
+        assert!(dir.exists(), "app data dir kept");
+        drop(host);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

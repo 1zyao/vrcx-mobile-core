@@ -37,7 +37,6 @@ use vrcx_0_application_realtime::{
     FriendProjectionSink, RealtimeCurrentUserSnapshotSink, RealtimeHostRuntime,
     RealtimeHostRuntimeDeps, RealtimeSessionContext,
 };
-use vrcx_0_core::vrchat_endpoints::VRCHAT_API_DEFAULT_ENDPOINT;
 use vrcx_0_persistence::data_dir_migration::{
     cleanup_interrupted_data_dir_migration, complete_data_dir_migration,
     finalize_data_dir_migration, read_pending_data_dir_migration,

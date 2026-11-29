@@ -23,6 +23,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { SettingsCard } from '@/components/layout/SettingsCard';
 import { cn } from '@/lib/utils';
 import type {
     SyncBootstrapProgress,
@@ -55,7 +56,6 @@ import { Progress } from '@/ui/shadcn/progress';
 import { Spinner } from '@/ui/shadcn/spinner';
 import { Switch } from '@/ui/shadcn/switch';
 
-import { SettingsCard } from '../SettingsCard';
 import { Field } from '../SettingsField';
 import { SettingsTabContent } from '../SettingsViewParts';
 
@@ -327,11 +327,6 @@ export function SettingsSyncTab() {
         t(`view.settings.sync.status.health_${normaliseReason(reason)}`);
 
     const canTest = host.trim().length > 0 && database.trim().length > 0;
-    // Offline devices linger in the presence table until they age out of the
-    // database; hiding them keeps the list to peers that can actually sync.
-    const onlineDevices = status
-        ? status.remoteDevices.filter((device) => device.online)
-        : [];
 
     // The list shows every known device, online first: a machine that is simply
     // switched off still explains why it is not the writer. Stale rows linger in

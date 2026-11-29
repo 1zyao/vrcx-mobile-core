@@ -404,7 +404,7 @@ pub async fn app__set_startup(app_handle: AppHandle, enabled: bool) -> Result<bo
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             {
                 let autolaunch = self.0.autolaunch();
-                return if enabled {
+                if enabled {
                     autolaunch
                         .enable()
                         .map_err(|error| format!("enable autostart: {error}"))
@@ -412,7 +412,7 @@ pub async fn app__set_startup(app_handle: AppHandle, enabled: bool) -> Result<bo
                     autolaunch
                         .disable()
                         .map_err(|error| format!("disable autostart: {error}"))
-                };
+                }
             }
 
             #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]

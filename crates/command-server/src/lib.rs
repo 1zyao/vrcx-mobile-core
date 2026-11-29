@@ -18,7 +18,6 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
@@ -316,6 +315,31 @@ where
     Ok((address, handle))
 }
 
+
+
+/// Serves the bus on a fixed loopback port.
+///
+/// The phone uses `serve_loopback` (ephemeral, nothing else can guess it); a
+/// headless host is addressed by clients that were configured with a port, so it
+/// needs a stable one.
+pub async fn serve_on<S>(
+    bus: Arc<CommandBus<S>>,
+    port: u16,
+) -> std::io::Result<(std::net::SocketAddr, tokio::task::JoinHandle<()>)>
+where
+    S: Send + Sync + 'static,
+{
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+    let address = listener.local_addr()?;
+    let app = router(bus);
+    let handle = tokio::spawn(async move {
+        if let Err(error) = axum::serve(listener, app).await {
+            tracing::error!(error = %error, "command bus stopped");
+        }
+    });
+    Ok((address, handle))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,11 +385,11 @@ mod tests {
 
     #[tokio::test]
     async fn typed_registration_maps_arguments_and_results() {
-        #[derive(serde::Deserialize)]
+        #[derive(serde::Deserialize, specta::Type)]
         struct Input {
             name: String,
         }
-        #[derive(Serialize)]
+        #[derive(Serialize, specta::Type)]
         struct Output {
             greeting: String,
         }
@@ -397,7 +421,7 @@ mod tests {
 
     #[tokio::test]
     async fn typed_registration_rejects_bad_arguments() {
-        #[derive(serde::Deserialize)]
+        #[derive(serde::Deserialize, specta::Type)]
         struct Input {
             #[allow(dead_code)]
             name: String,
@@ -476,28 +500,4 @@ mod tests {
         stream.read_to_string(&mut response).await.expect("read");
         response
     }
-}
-
-
-/// Serves the bus on a fixed loopback port.
-///
-/// The phone uses `serve_loopback` (ephemeral, nothing else can guess it); a
-/// headless host is addressed by clients that were configured with a port, so it
-/// needs a stable one.
-pub async fn serve_on<S>(
-    bus: Arc<CommandBus<S>>,
-    port: u16,
-) -> std::io::Result<(std::net::SocketAddr, tokio::task::JoinHandle<()>)>
-where
-    S: Send + Sync + 'static,
-{
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
-    let address = listener.local_addr()?;
-    let app = router(bus);
-    let handle = tokio::spawn(async move {
-        if let Err(error) = axum::serve(listener, app).await {
-            tracing::error!(error = %error, "command bus stopped");
-        }
-    });
-    Ok((address, handle))
 }

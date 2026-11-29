@@ -28,16 +28,16 @@
 
 ## 二、验证矩阵（真进程 / 真请求 / 真实数据）
 
-| 能力 | 编译 | 启动 | 真请求 | 真实数据 | 证据 |
-|---|---|---|---|---|---|
-命令总线（手机） | ✅ | ✅ | ✅ | ✅ | 真机 logcat：`probe vrchatGet(config) ok: {...}` |
-命令总线（headless） | ✅ | ✅ | ✅ | ✅ | curl `app__backend_runtime_combined_snapshot_get` → 200 + 真实快照 |
-代理命令（手机） | ✅ | ✅ | ✅ | ✅ | 同上，返回 VRChat 原生 JSON |
-代理命令（headless） | ✅ | ✅ | ✅ | ✅ | curl → `ok=true, status=200` + 真实 config body |
-事件通道（手机） | ✅ | ✅ | ✅ | ✅ | 真机 logcat：`event probeEvent: {"ok":true}` |
-事件通道（headless） | ✅ | ✅ | ✅ | ✅ | 标准 .NET `ClientWebSocket` 收到同名帧 |
-| 登录 / 2FA | ✅ | — | ❌ | ❌ | **需要一次人工登录** |
-| iOS 编译 | ⚠️ 仅静态 | — | — | — | **需要 push 触发 CI** |
+| 能力                 | 编译      | 启动 | 真请求 | 真实数据 | 证据                                                               |
+| -------------------- | --------- | ---- | ------ | -------- | ------------------------------------------------------------------ |
+| 命令总线（手机）     | ✅        | ✅   | ✅     | ✅       | 真机 logcat：`probe vrchatGet(config) ok: {...}`                   |
+| 命令总线（headless） | ✅        | ✅   | ✅     | ✅       | curl `app__backend_runtime_combined_snapshot_get` → 200 + 真实快照 |
+| 代理命令（手机）     | ✅        | ✅   | ✅     | ✅       | 同上，返回 VRChat 原生 JSON                                        |
+| 代理命令（headless） | ✅        | ✅   | ✅     | ✅       | curl → `ok=true, status=200` + 真实 config body                    |
+| 事件通道（手机）     | ✅        | ✅   | ✅     | ✅       | 真机 logcat：`event probeEvent: {"ok":true}`                       |
+| 事件通道（headless） | ✅        | ✅   | ✅     | ✅       | 标准 .NET `ClientWebSocket` 收到同名帧                             |
+| 登录 / 2FA           | ✅        | —    | ❌     | ❌       | **需要一次人工登录**                                               |
+| iOS 编译             | ⚠️ 仅静态 | —    | —      | —        | **需要 push 触发 CI**                                              |
 
 ### 复现命令
 
@@ -111,17 +111,17 @@ app__debug_emit_event                     诊断用，正式版应移除
 
 ## 五、已知缺口与风险
 
-| 项 | 状态 | 影响 / 处理 |
-|---|---|---|
-登录 / 2FA 实测 | ❌ 未做 | 好友列表能否出现全看这一次 |
-iOS 编译 | ⚠️ 仅静态 | 需 push 触发 `IOS_LinkBuild.yml`（`linkDebugFrameworkIosArm64`） |
-`--command-bus-only` 之外的 headless | ⚠️ | 无账号时进程会退出（原行为） |
-`HttpTimeout` | ✅ 已补 | 引擎内 60 s `withTimeoutOrNull` |
-响应无 content-type | ⚠️ | 默认按 JSON；非 JSON 端点会失败，需核心回传响应头才能根治 |
-二进制 body | ⚠️ | 文本化会损坏，文件上传不可用 |
-`HttpCookies` 收不到 Set-Cookie | 设计如此 | cookie 全在核心 |
-`app__debug_emit_event` | ⚠️ 临时 | 正式版应移除 |
-`network/` 目录 | 未清理 | Api 类仍在（但已被引擎接管），DTO 仍需要 |
+| 项                                   | 状态      | 影响 / 处理                                                      |
+| ------------------------------------ | --------- | ---------------------------------------------------------------- |
+| 登录 / 2FA 实测                      | ❌ 未做   | 好友列表能否出现全看这一次                                       |
+| iOS 编译                             | ⚠️ 仅静态 | 需 push 触发 `IOS_LinkBuild.yml`（`linkDebugFrameworkIosArm64`） |
+| `--command-bus-only` 之外的 headless | ⚠️        | 无账号时进程会退出（原行为）                                     |
+| `HttpTimeout`                        | ✅ 已补   | 引擎内 60 s `withTimeoutOrNull`                                  |
+| 响应无 content-type                  | ⚠️        | 默认按 JSON；非 JSON 端点会失败，需核心回传响应头才能根治        |
+| 二进制 body                          | ⚠️        | 文本化会损坏，文件上传不可用                                     |
+| `HttpCookies` 收不到 Set-Cookie      | 设计如此  | cookie 全在核心                                                  |
+| `app__debug_emit_event`              | ⚠️ 临时   | 正式版应移除                                                     |
+| `network/` 目录                      | 未清理    | Api 类仍在（但已被引擎接管），DTO 仍需要                         |
 
 ## 六、仓库状态
 
@@ -146,13 +146,13 @@ c6ed9f2  feat: transport all VRChat traffic through the core
 ## 七、下一步（按依赖排序）
 
 1. **人工登录一次** —— 诊断日志已就位，一条命令即可读出结果
-   ```
-   adb logcat -c && <点登录> && adb logcat | Select-String 'VrcxCore'
-   ```
+    ```
+    adb logcat -c && <点登录> && adb logcat | Select-String 'VrcxCore'
+    ```
 2. **push 分支** —— 触发 iOS CI，验证 expect/actual 与 commonMain 无平台泄漏
-   ```
-   git -C D:\vrcm\vrcm-base push -u github-vrcx vrcx-core
-   ```
+    ```
+    git -C D:\vrcm\vrcm-base push -u github-vrcx vrcx-core
+    ```
 3. 事件接进 VRCM 的 store（登录后才有事件可接）
 4. `network/` 清理：删 Api 类，只留 DTO 与路径常量
 5. 移除 `app__debug_emit_event`，补 `HttpTimeout` 之外的引擎 capability

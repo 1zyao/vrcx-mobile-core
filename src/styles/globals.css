@@ -222,7 +222,8 @@
     );
     --vrcx-0-main-content-preferred-min-width: 45rem;
     --vrcx-0-side-panel-min-width: 15rem;
-    --vrcx-0-side-panel-resizer-width: 0.5rem;    --vrcx-0-resize-accent: color-mix(
+    --vrcx-0-side-panel-resizer-width: 0.5rem;
+    --vrcx-0-resize-accent: color-mix(
         in oklab,
         var(--primary) 55%,
         transparent
@@ -1578,5 +1579,3 @@ html[data-magicui-theme-vt='active']::view-transition-new(root) {
     animation: none;
     mix-blend-mode: normal;
 }
-
-

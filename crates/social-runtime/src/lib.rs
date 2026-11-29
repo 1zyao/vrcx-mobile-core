@@ -127,7 +127,7 @@ impl SocialRuntime {
                 self.sync.record_failure("favorites", error.to_string());
             }
         }
-        Ok(result?)
+        result
     }
 
     /// `app__social_friend_roster_baseline_get`.
@@ -195,6 +195,6 @@ impl SocialRuntime {
                 self.sync.record_failure("friends", error.to_string());
             }
         }
-        Ok(result?)
+        result
     }
 }

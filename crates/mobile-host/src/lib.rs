@@ -7,6 +7,9 @@
 //!
 //! Each command is written once as a plain async fn over `(state, Input)` and
 //! registered through `register_typed`, so no hand-written JSON adapter exists.
+// Command names mirror the wire names (`app__greet`), the same convention the
+// desktop crate uses in its command modules.
+#![allow(non_snake_case)]
 
 use std::sync::Arc;
 
@@ -802,8 +805,12 @@ struct AvatarListByUserInput {
 struct AvatarGetArgs {
     #[serde(default)]
     avatar_id: String,
+    // Accepted for wire compatibility (see the note above); the phone fetch does
+    // not distinguish full/fresh payloads yet.
+    #[allow(dead_code)]
     #[serde(default = "default_true")]
     full: bool,
+    #[allow(dead_code)]
     #[serde(default)]
     fresh: bool,
 }
